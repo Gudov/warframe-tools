@@ -9,7 +9,7 @@
 
 ### 0.1 Goal
 
-Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ballistic pulse → optional corrective sub-movements → noisy servo tracking. Every parameter is configurable in the UI (28 tune keys), persisted to `config/tas.toml`, with 3 built-in profiles.
+Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ballistic pulse → optional corrective sub-movements → noisy servo tracking. Every parameter is configurable in the UI (26 tune keys), persisted to `config/tas.toml`, with 3 built-in profiles.
 
 ### 0.2 Non-negotiable properties
 
@@ -42,10 +42,12 @@ Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ba
 
 | Lane | State |
 |---|---|
-| A — generator (`wf_autopilot`) | ☐ |
-| B — config + engine (`wf-bot`) | ☐ |
-| C — UI (`wf-bot/ui`) | ☐ |
-| D — live validation | ☐ |
+| A — generator (`wf_autopilot`) | ☑ implemented, reviewed, tests green |
+| B — config + engine (`wf-bot`) | ☑ implemented, reviewed, tests green |
+| C — UI (`wf-bot/ui`) | ☑ implemented, reviewed, tests green |
+| D — live validation | ☐ not run (needs the game and the owner's consent) |
+
+Implementation notes (15 Dec 2026) — defects of the first draft, fixed in place and annotated where they occur: feed-forward sign (§3.2); hard accel clamp (§3.2 step 4); 26 keys, not 28 (§0.1, §3.6, §3.9, §4, §6); profiles post 11 keys (§3.9, §3.10); `apply_field` parses by the stored type (§3.8); `AimVal` has no `Eq` and `step` returns four values (§3.6); `wf-bot` has no lib target (§5). Lane A also initialised the tremor frequency inside its band at the first movement, and T3 / T8 lower `aim_flick_deg` to 1 so that a 2° error pulses at all.
 
 ## 1. Research basis → what the generator must reproduce
 
@@ -207,6 +209,7 @@ if phase is Pulse        && d > p.flick_rad
 
 start_react(now):  until = now + max(20 ms, N(mu, sigma) + Exp(tau)); phase = React{until}
                    sample tremor amp per axis = U(amp_px_min, amp_px_max) / px_per_rad_axis
+                   first movement only: tremor hz = U(hz_min, hz_max)   // from 0 Hz the lerp needs ~2 s to reach the band
 
 -- 2. motion per phase --------------------------------------------------------------------
 React  (now < until):  motion = 0
@@ -219,7 +222,7 @@ Pulse:  s   = min((now - t0_ms) / 1000 / mt, 1)
 Track:  if |err| > deadzone (0.003 rad):  a = omega^2 * err - 2*zeta*omega*spring_vel
                                              spring_vel += a * dt
         else:                               spring_vel = 0
-        target_vel = lerp(target_vel, (prev_err - err - prev_delta) / dt, alpha = 0.3)   // feed-forward
+        target_vel = lerp(target_vel, (err - prev_err + prev_delta) / dt, alpha = 0.3)   // feed-forward: target motion our own delta did not cause (err -= delta)
         motion = (spring_vel + target_vel) * dt
 
 plan_pulse(err, sub):
@@ -247,7 +250,8 @@ delta      = motion + (noise_pos - prev_noise_pos)
 delta_i   *= 1 + sdn_k * N(0,1)        (per axis, only when delta_i != 0)
 
 -- 4. caps + bookkeeping -------------------------------------------------------------------
-clamp each axis: |delta_i| <= v_cap * dt
+clamp each axis: |delta_i| <= v_cap * dt;  |delta_i - prev_omega_i * dt| <= a_cap * dt²
+         (position increments: this bounds |omega - prev_omega| <= a_cap * dt even when dt changes between ticks)
 omega = delta / dt;  alpha = (omega - prev_omega) / dt
 prev_err = err; prev_delta = delta; prev_noise_pos = noise_pos; prev_omega = omega
 return (delta.0, delta.1, omega, alpha)
@@ -258,6 +262,7 @@ Notes for the implementer:
 - The pulse is planned in **error space** and executed open-loop. Target motion during the pulse becomes the residual, handled by the corrective pulse or the Track servo (Meyer's secondary sub-movement).
 - `s` is computed from `now_ms - t0_ms`, not from accumulated `dt`, so the pulse position stays correct when `dt` is clamped (18 ms) across a longer gap.
 - With defaults, combat flicks (≤ 50°) never trigger the `mt` stretch (Appendix A); the stretch matters for aggressive `aim_fitts_b_ms`.
+- The accel clamp in step 4 is the hard guarantee of the 44 rad/s² ceiling. The `mt` stretch keeps its 6.5 factor, but the true peak of the warped quintic is 9.2·amp/mt² at warp 0.75 and diverges as warp → 2/3, so the stretch alone cannot honor the cap for every allowed `aim_peak_warp` (T8 fails without the clamp). The clamp is written in position increments (`a_cap·dt²`, centred on the previous velocity): live `dt` varies between 14 and 18 ms, and a window around the previous delta let `|alpha|` reach 98 rad/s² (T8b).
 - `Track` starts with `spring_vel = 0` and a 3–8 % residual; the spring produces one small secondary velocity bump (~70 ms), which is the expected "1–2 velocity peaks per movement".
 
 `shortcut: reaction delay is not scaled by distance; a 6° re-flick waits the same ~220 ms as a 40° one. Expose or scale if live traces show it.`
@@ -289,7 +294,7 @@ Seeding: `reseed(0)` = clock (`std::time::SystemTime` nanos; allowed by the impo
 ```rust
 // crates/wf_autopilot/src/aim_human.rs   (lib.rs: `pub mod aim_human;` + re-exports; sorts before `arbiter_scurve`)
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]        // no Eq: holds f32
 pub enum AimVal { Bool(bool), U32(u32), F32(f32) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -315,8 +320,8 @@ impl AimHumanConfig {
     pub const fn default_const() -> Self;
     /// Per-field clamp to the §4 ranges; the four min/max pairs are ordered (swap if min > max).
     pub fn clamped(self) -> Self;
-    pub fn is_key(key: &str) -> bool;                       // true for exactly the 28 wire keys
-    pub fn keys() -> &'static [&'static str];               // 28 keys, §4 order
+    pub fn is_key(key: &str) -> bool;                       // true for exactly the 26 wire keys
+    pub fn keys() -> &'static [&'static str];               // 26 keys, §4 order
     pub fn get(&self, key: &str) -> Option<AimVal>;
     /// Clamps and writes; false on unknown key or type mismatch (F32 is accepted for U32 when integral and >= 0).
     pub fn apply(&mut self, key: &str, v: AimVal) -> bool;
@@ -333,9 +338,10 @@ impl HumanAimState {
     pub fn new() -> Self;                                   // clock seed
     pub fn reset(&mut self);
     pub fn reseed(&mut self, seed: u32);
+    pub fn phase(&self) -> Phase;                             // `pub enum Phase { Track, React{..}, Pulse{..} }`
     pub fn step(&mut self, err_yaw: f32, err_pitch: f32, now_ms: u64, dt_s: f32,
                 p: &AimHumanParams, v_cap: f32, a_cap: f32, px_per_rad_x: f32, px_per_rad_y: f32)
-        -> ((f32, f32), (f32, f32), (f32, f32), (f32, f32)); // (dyaw, dpitch), omega, alpha  -- see §3.1
+        -> (f32, f32, (f32, f32), (f32, f32)); // dyaw, dpitch, omega, alpha -- see §3.1
 }
 pub struct Rng { /* ... */ }
 ```
@@ -358,7 +364,7 @@ arbiter.set_aim_human(CONFIG.lock().unwrap().aim_human);   // use the file's pre
 | imports | `use wf_autopilot::aim_human::{AimHumanConfig, AimVal};` |
 | struct `:33-56` | `pub aim_human: AimHumanConfig,` after `aim_fov_deg` |
 | `default_const` `:59-100` | `aim_human: AimHumanConfig::default_const(),` |
-| `apply_field` `:271-453` | one arm right before `_ => return false`: `k if AimHumanConfig::is_key(k) => val.as_bool().map(AimVal::Bool).or_else(\|\| val.as_f32().map(AimVal::F32)).is_some_and(\|v\| self.aim_human.apply(k, v)),` — `is_key` is order-independent, so `aim_smoothness` / `aim_fov_deg` are untouched |
+| `apply_field` `:271-453` | one arm right before `_ => return false`: `k if AimHumanConfig::is_key(k) => val.as_bool().map(AimVal::Bool).or_else(\|\| val.as_f32().map(AimVal::F32)).is_some_and(\|v\| self.aim_human.apply(k, v)),` — `is_key` is order-independent, so `aim_smoothness` / `aim_fov_deg` are untouched. **Implemented differently:** the literal arm does not type-check in the `()`-typed `match`, and its bool-first parse silently drops persisted `0` / `1` (`ConfigVal::Toml::as_bool` is lenient); the real arm parses by the stored `AimVal` variant and `return false` on rejection — see `apply_field` |
 | `to_tune_json` `:135-168` | bind the `json!` literal to a variable, then for every key in `AimHumanConfig::keys()` insert `AimVal` → `serde_json::Value` (Bool/U32/F32, 3-arm match) |
 | `full_persisted_entries` `:202-230` | `out.extend(self.aim_human.toml_entries());` — **this single line makes `POST /tune` persist the keys** |
 | tests `:689-756`, `:891-975` | add one `aim_*` key to each (§6 C1–C2) |
@@ -372,13 +378,13 @@ Host: a new card in `CombatTab` after the "Плавность наводки" bl
 | Element | Behaviour | `data-testid` |
 |---|---|---|
 | Enable toggle | `onTune({ aim_human: !tune.aim_human })`; reads `props.tune.aim_human` | `aim-human-toggle` |
-| 3 profile buttons (segmented, `aria-pressed`) | `onTune({...profilePatch})` for the 10 varying keys (§3.10) | `aim-profile-fast` / `-balanced` / `-expressive` |
+| 3 profile buttons (segmented, `aria-pressed`) | `onTune({...profilePatch})` for the 11 varying keys (§3.10) | `aim-profile-fast` / `-balanced` / `-expressive` |
 | Native `<details><summary>Подробная настройка</summary>` | 6 groups of numeric fields: Реакция, Баллистика, Перелёт и коррекция, Шум, Сопровождение, Прочее | `aim-input-${key}` per field |
-| Section reset | `onTune({...AIM_DEFAULTS})` for the 27 numeric keys (does not touch `aim_human`) | `aim-reset-btn` |
+| Section reset | `onTune({...AIM_DEFAULTS})` for the 25 numeric keys (does not touch `aim_human`) | `aim-reset-btn` |
 | Smoothness slider `:578-592` | `disabled` when `tune.aim_human`; one-line hint that the human mode drives the camera | keep `slider-aim-smoothness` |
 
 - Numeric fields: `<input type="number">` with `min/max/step/unit` is mandatory (steps range from 0.01 to 500); a `type="range"` alongside is optional (idiom at `:578-592`). Lift `NumericTuneField` and `commitField` (`:1067-1074`, `:1102-1112`) to module scope and reuse; declare `AIM_FIELDS` as 6 arrays next to them.
-- Data: extend `TuneState` (`types.ts:730-762`) with the 28 keys; add an exported `AIM_DEFAULTS` (28 entries) consumed by `defaultTuneState()` (`:1027-1057`); `normalizeTuneResponse` (`api.ts:355-393`) coerces every `aim_*` key (`Boolean` for `aim_human`, `finiteNumber(raw[k], AIM_DEFAULTS[k])` otherwise); make sure `applyLocalTune` (`App.tsx:160-197`) writes `aim_*` keys into the tune store (loop over the key list if it enumerates keys).
+- Data: extend `TuneState` (`types.ts:730-762`) with the 26 keys; add an exported `AIM_DEFAULTS` (26 entries) consumed by `defaultTuneState()` (`:1027-1057`); `normalizeTuneResponse` (`api.ts:355-393`) coerces every `aim_*` key (`Boolean` for `aim_human`, `finiteNumber(raw[k], AIM_DEFAULTS[k])` otherwise); make sure `applyLocalTune` (`App.tsx:160-197`) writes `aim_*` keys into the tune store (loop over the key list if it enumerates keys).
 - Labels in Russian, hardcoded like the rest of the app. Call the three buttons "профили", not "пресеты" (`TuneTab :1122-1211` already uses "пресеты" for user-named tune snapshots). Suggested labels: Appendix B.
 - Bounds are hand-mirrored in TS and Rust (existing gap, no parity test); keep them identical to §4.
 - Existing exact-body tests (`App.test.tsx:103`, `:153-167`; `api.test.ts:165`) must keep passing: new tests must not click existing controls.
@@ -397,9 +403,9 @@ Host: a new card in `CombatTab` after the "Плавность наводки" bl
 | `aim_drift_sigma_px` | 0.25 | 0.5 | 0.9 |
 | `aim_correction_frac` | 0.06 | 0.10 | 0.14 |
 
-A profile posts exactly these 10 keys (balanced = the default values of those keys). Everything else keeps the user's values. Since `POST /tune` is all-or-nothing, an older daemon rejects the whole profile with a 400 (shown in the error banner).
+A profile posts exactly these 11 keys (balanced = the default values of those keys). Everything else keeps the user's values. Since `POST /tune` is all-or-nothing, an older daemon rejects the whole profile with a 400 (shown in the error banner).
 
-## 4. Parameters (28 keys; units are what the UI shows)
+## 4. Parameters (26 keys; units are what the UI shows)
 
 | Group | Key | Type | Default | Range | Controls | Basis |
 |---|---|---|---|---|---|---|
@@ -439,7 +445,7 @@ Branch: `feat/human-like-aim` (from `cb4fae6`). Lanes A, B and C have disjoint w
 | Lane | Owner | Write scope | Validation |
 |---|---|---|---|
 | **A — generator** | fixer | NEW `crates/wf_autopilot/src/aim_human.rs`; `crates/wf_autopilot/src/lib.rs` (`pub mod aim_human;` + re-exports); `crates/wf_autopilot/src/nav_v2/arbiter.rs` (§3.1); NEW `crates/wf_autopilot/tests/aim_human_tests.rs` (§6 T1–T9); docs: `ARCHITECTURE.md:61` + Excalidraw node, `GLOSSARY.md` (near `:198`), ADR-0033 + index row | reviewer reads the module and tests; `cargo test -p wf_autopilot` |
-| **B — config + engine** | fixer | `apps/wf-bot/src/tas/config.rs` (§3.8 sites + tests C1–C3); `apps/wf-bot/src/tas/engine.rs` (§3.7: `:2093`, `:2209-2212`, optional E1) | reviewer reads the diff; `cargo test -p wf-bot --lib tas::config` |
+| **B — config + engine** | fixer | `apps/wf-bot/src/tas/config.rs` (§3.8 sites + tests C1–C3); `apps/wf-bot/src/tas/engine.rs` (§3.7: `:2093`, `:2209-2212`, optional E1) | reviewer reads the diff; `cargo test -p wf-bot --bin wf-bot tas::config` (`wf-bot` has no lib target) |
 | **C — UI** | designer | `apps/wf-bot/ui/src/types.ts`, `api.ts`, `App.tsx`, `components/TabViews.tsx`; NEW `__tests__/AimHuman.test.tsx` (§6 U1–U5) | designer runs `pnpm test && pnpm build` in `apps/wf-bot/ui`; reviewer checks user-facing copy |
 | **D — live validation** | owner + reviewer | no code | §8 |
 
@@ -457,12 +463,13 @@ Harness: drive `HumanAimState::step` at 14 ms steps with `px_per_rad = 420`, cap
 |---|---|---|
 | T1 | `reaction_precedes_movement` | closed-loop, 30° jump from Track, σ = τ = 0, noise off: cumulative delta = 0 before 220 ms; first non-zero delta on the first tick ≥ 220 ms |
 | T2 | `pulse_peak_at_35_pct_without_overshoot` | open-loop, 30°, `overshoot_prob = 0`, warp 0.75: argmax of `|Δ|/dt` at `t/mt ∈ [0.30, 0.42]`; cumulative yaw ≤ amp + 1e-4 |
-| T3 | `fitts_root_law` | open-loop: measured pulse duration (first to last non-zero tick) within ±1 tick of Appendix A for 2°, 10°, 30°, 50° |
+| T3 | `fitts_root_law` | open-loop: measured pulse duration (first to last non-zero tick) within ±1 tick of Appendix A for 2°, 10°, 30°, 50° (with `aim_flick_deg = 1`: 2° is below the default 5° flick threshold) |
 | T4 | `overshoot_rate_and_magnitude` | open-loop, 30°, 200 seeds, p = 0.18: overshoot rate ∈ [0.10, 0.26]; overshooting runs peak within [1.02, 1.08] × d |
 | T5 | `correction_lands_inside_deadzone` | closed-loop, 30°, default noise, 3 s: final error < 0.003 rad; at most 2 corrective pulses |
 | T6 | `noise_bounded` | Track hold (err = 0), 10 s: with drift only (20 seeds pooled) sample std of the cumulative drift ≈ `0.5/420` rad within ±35 %; with tremor only, zero-crossing rate of the cumulative position ∈ [14, 27] per second |
 | T7 | `track_follows_mover_without_lag` | closed-loop, target drifting at 0.4 rad/s, noise off: after 1 s the error < 0.5° |
-| T8 | `respects_kinematic_limits` | for 2°, 10°, 30°, 50° with defaults **and** with `fitts_b_ms = 20`: max `|Δ|/dt` ≤ 7.8, max `|alpha|` ≤ 44 |
+| T8 | `respects_kinematic_limits` | for 2°, 10°, 30°, 50° with defaults **and** with `fitts_b_ms = 20`: max `|Δ|/dt` ≤ 7.8, max `|alpha|` ≤ 44 (`aim_flick_deg = 1`, as T3) |
+| T8b | `accel_ceiling_holds_when_dt_changes_between_ticks` | `dt` alternating 18 / 14 ms, 30°, `fitts_b_ms = 20`: max `|alpha|` ≤ 44; the same schedule without the clamp exceeds 88, so the clamp is exercised |
 | T9 | `fixed_seed_is_reproducible` | two states, seed 7, noise on, 500 ticks with a moving target: identical `(dyaw, dpitch)` sequences |
 
 Regression guard: `cargo test -p wf_autopilot` stays green with no edits to existing tests (the branch is inert while `enabled` is false).
@@ -473,7 +480,7 @@ Regression guard: `cargo test -p wf_autopilot` stays green with no edits to exis
 |---|---|---|
 | C1 | extend `clamping_bounds_are_identical_between_toml_and_json` (`:689-756`) | `aim_react_mu_ms = 5000` → 1000 via both TOML and JSON; `aim_peak_warp` clamp identical both ways; a negative `aim_seed` is rejected (arm returns false) |
 | C2 | extend `save_all_atomic_persists_all_runtime_combat_loadout_and_esp_settings` (`:891-975`) | `save_selected_keys_atomic(path, ["aim_react_mu_ms"])` writes the line; `apply_toml_str` restores the value; the TOML value format matches `locomotion_entries()` |
-| C3 | new `to_tune_json_contains_all_aim_keys` | all 28 keys present with JSON types bool / number |
+| C3 | new `to_tune_json_contains_all_aim_keys` | all 26 keys present with JSON types bool / number |
 
 ### 6.3 Engine (optional, `apps/wf-bot/src/tas/engine.rs`, mirrors `:4973-4992`)
 
@@ -485,8 +492,8 @@ E1: with `set_aim_human(enabled)` and a 30° error, the first eligible tick emit
 |---|---|---|
 | U1 | toggle | clicking `aim-human-toggle` posts exactly `{ aim_human: true }` to `/tune` |
 | U2 | clamp | entering 5000 in `aim-input-aim_react_mu_ms` posts `1000` |
-| U3 | profile | clicking `aim-profile-fast` posts exactly the 10-key fast patch |
-| U4 | reset | clicking `aim-reset-btn` posts the 27 numeric defaults (no `aim_human`) |
+| U3 | profile | clicking `aim-profile-fast` posts exactly the 11-key fast patch |
+| U4 | reset | clicking `aim-reset-btn` posts the 25 numeric defaults (no `aim_human`) |
 | U5 | interplay | with `tune.aim_human = true`, `slider-aim-smoothness` is disabled |
 
 Final gate before merging each lane: `cargo test --workspace --locked --release`, `cargo build --release --locked --bin wf-bot --bin wf-dev`, and in `apps/wf-bot/ui` `pnpm test && pnpm build`.
@@ -533,14 +540,14 @@ Follow `AGENTS.md` "Live Testing Protocol" and the Linux hazards in `docs/handof
 
 ## Appendix A — expected numbers (defaults, W = 1.6°, caps 7.8 rad/s and 44 rad/s²)
 
-`mt = 13 ms + 108 ms · sqrt(d / 1.6°)`; `amp ≈ 0.945 · d` (mid depth); peak velocity ≈ `1.96 · amp / mt` (warp 0.75); peak accel ≈ `6.5 · amp / mt²`.
+`mt = 13 ms + 108 ms · sqrt(d / 1.6°)`; `amp ≈ 0.945 · d` (mid depth); peak velocity ≈ `1.80 · amp / mt` (warp 0.75); peak accel ≈ `9.2 · amp / mt²` (peak at 4 % of MT).
 
 | d | mt | ticks @ 14 ms | peak ω (rad/s) | peak α (rad/s²) | stretch needed |
 |---|---|---|---|---|---|
-| 2° | 134 ms | ~10 | 0.46 | ~11 | no |
-| 10° | 283 ms | ~20 | 1.14 | ~12 | no |
-| 30° | 481 ms | ~34 | 1.93 | ~12 | no |
-| 50° | 617 ms | ~44 | 2.62 | ~13 | no |
+| 2° | 134 ms | ~10 | 0.44 | ~17 | no |
+| 10° | 283 ms | ~20 | 1.05 | ~19 | no |
+| 30° | 481 ms | ~34 | 1.85 | ~20 | no |
+| 50° | 617 ms | ~44 | 2.41 | ~20 | no |
 
 Reaction with defaults: mean ≈ 270 ms (220 + τ 150), floor 20 ms. Overshoot test band (n = 200, p = 0.18): 20…52 overshoots.
 
