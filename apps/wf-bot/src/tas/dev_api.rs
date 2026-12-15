@@ -1060,6 +1060,8 @@ fn reload_script(
         String::new()
     };
     let headless_arg = if headless { " --headless" } else { "" };
+    // Relaunch from the repo root: `config/*` paths are cwd-relative, and a manual launch starts there.
+    let run_dir = if workdir.is_empty() { exe_dir } else { workdir };
     // shortcut: `kill -0` still sees a zombie PID (parent that never reaps), read
     // /proc/<pid>/stat for state Z if the daemon is ever launched by such a parent.
     format!(
@@ -1068,7 +1070,7 @@ fn reload_script(
         "state() {{ sed -E 's/^.*\\) ([A-Z]) .*/\\1/' /proc/{pid}/stat 2>/dev/null; }}; while [ \"$(state)\" != Z ] && [ -d /proc/{pid} ]; do sleep 0.05; done; sleep 0.15;\n\
          {build_step}\
          cd {} && exec {}{port_arg}{headless_arg} >> {} 2>&1 < /dev/null\n",
-        q(exe_dir),
+        q(run_dir),
         q(exe),
         q(&log)
     )
@@ -4078,16 +4080,16 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     fn reload_script_without_build_and_default_port_is_exact() {
         let (exe, exe_dir, workdir) = ("/w/out/wf-bot", "/w/out", "/w");
-        let script = "state() { sed -E 's/^.*\\) ([A-Z]) .*/\\1/' /proc/4242/stat 2>/dev/null; }; while [ \"$(state)\" != Z ] && [ -d /proc/4242 ]; do sleep 0.05; done; sleep 0.15;\n\
-                      cd '/w/out' && exec '/w/out/wf-bot' >> '/w/out/wf-bot.log' 2>&1 < /dev/null\n";
+        let head = "state() { sed -E 's/^.*\\) ([A-Z]) .*/\\1/' /proc/4242/stat 2>/dev/null; }; while [ \"$(state)\" != Z ] && [ -d /proc/4242 ]; do sleep 0.05; done; sleep 0.15;\n";
+        // Repo root known: relaunch there so cwd-relative `config/*` resolve as after a manual launch.
         assert_eq!(
             reload_script(4242, exe, exe_dir, workdir, false, DEFAULT_TAS_PORT, false),
-            script
+            format!("{head}cd '/w' && exec '/w/out/wf-bot' >> '/w/out/wf-bot.log' 2>&1 < /dev/null\n")
         );
-        // No repo root (empty workdir): a requested build is skipped, exactly as on Windows.
+        // No repo root (empty workdir): a requested build is skipped and the relaunch stays in the exe dir.
         assert_eq!(
             reload_script(4242, exe, exe_dir, "", true, DEFAULT_TAS_PORT, false),
-            script
+            format!("{head}cd '/w/out' && exec '/w/out/wf-bot' >> '/w/out/wf-bot.log' 2>&1 < /dev/null\n")
         );
     }
 
@@ -4098,7 +4100,7 @@ pub(crate) mod tests {
             reload_script(4242, "/w/out/wf-bot", "/w/out", "/w", true, 17999, true),
             "state() { sed -E 's/^.*\\) ([A-Z]) .*/\\1/' /proc/4242/stat 2>/dev/null; }; while [ \"$(state)\" != Z ] && [ -d /proc/4242 ]; do sleep 0.05; done; sleep 0.15;\n\
              cd '/w' && cargo build --release --bin wf-bot >> '/w/out/wf-bot.log' 2>&1;\n\
-             cd '/w/out' && exec '/w/out/wf-bot' --port '17999' --headless >> \
+             cd '/w' && exec '/w/out/wf-bot' --port '17999' --headless >> \
              '/w/out/wf-bot.log' 2>&1 < /dev/null\n"
         );
     }
@@ -4146,7 +4148,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     fn reload_script_always_waits_for_the_old_pid_before_the_exec_line() {
         let (exe, exe_dir, workdir) = ("/w/out/wf-bot", "/w/out", "/w");
-        let exec_line = "cd '/w/out' && exec '/w/out/wf-bot'";
+        let exec_line = "cd '/w' && exec '/w/out/wf-bot'";
         for build in [false, true] {
             for port in [DEFAULT_TAS_PORT, 17999] {
                 let script = reload_script(4242, exe, exe_dir, workdir, build, port, false);
