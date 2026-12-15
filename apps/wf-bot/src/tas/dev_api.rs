@@ -751,6 +751,9 @@ fn apply_ctrl(req: &CtrlRequest) {
         if let Some(vo) = req.visible_only {
             cfg.visible_only = vo;
         }
+        if let Some(lfc) = req.los_from_camera {
+            cfg.los_from_camera = lfc;
+        }
         if let Some(sm) = req.aim_smoothness {
             if sm.is_finite() {
                 cfg.aim_smoothness = sm.clamp(0.0, 1.0);
@@ -861,6 +864,7 @@ fn build_state(shared: &RwLock<Shared>) -> StateResponse {
         auto_aim_on: cfg.auto_aim,
         weakpoint_only: cfg.weakpoint_only,
         visible_only: cfg.visible_only,
+        los_from_camera: cfg.los_from_camera,
         aim_smoothness: cfg.aim_smoothness,
         aim_fov_deg: cfg.aim_fov_deg,
         combat_range_m: cfg.combat_range_m,
@@ -1132,6 +1136,7 @@ fn execute_run(shared: &RwLock<Shared>, req: &RunRequest) -> RunResponse {
         auto_aim: req.auto_aim,
         weakpoint_only: req.weakpoint_only,
         visible_only: req.visible_only,
+        los_from_camera: req.los_from_camera,
         aim_smoothness: req.aim_smoothness,
         aim_fov_deg: req.aim_fov_deg,
         combat_range_m: req.combat_range_m,
@@ -2137,6 +2142,7 @@ struct SavedCtrlConfig {
     auto_aim: bool,
     weakpoint_only: bool,
     visible_only: bool,
+    los_from_camera: bool,
     aim_smoothness: f32,
     aim_fov_deg: f32,
     combat_range_m: f32,
@@ -2156,6 +2162,7 @@ impl Default for SavedCtrlConfig {
             auto_aim: d.auto_aim,
             weakpoint_only: d.weakpoint_only,
             visible_only: d.visible_only,
+            los_from_camera: d.los_from_camera,
             aim_smoothness: d.aim_smoothness,
             aim_fov_deg: d.aim_fov_deg,
             combat_range_m: d.combat_range_m,
@@ -2377,6 +2384,7 @@ fn save_preset_in(dir: &Path, raw_name: &str) -> Result<PresetsListResponse, Str
             auto_aim: cfg.auto_aim,
             weakpoint_only: cfg.weakpoint_only,
             visible_only: cfg.visible_only,
+            los_from_camera: cfg.los_from_camera,
             aim_smoothness: cfg.aim_smoothness,
             aim_fov_deg: cfg.aim_fov_deg,
             combat_range_m: cfg.combat_range_m,
@@ -2432,6 +2440,7 @@ fn load_preset_in(dir: &Path, raw_name: &str) -> Result<PresetsListResponse, Str
         cfg.auto_aim = file.ctrl.auto_aim;
         cfg.weakpoint_only = file.ctrl.weakpoint_only;
         cfg.visible_only = file.ctrl.visible_only;
+        cfg.los_from_camera = file.ctrl.los_from_camera;
         if file.ctrl.aim_smoothness.is_finite() {
             cfg.aim_smoothness = file.ctrl.aim_smoothness.clamp(0.0, 1.0);
         }
@@ -3659,7 +3668,7 @@ pub(crate) mod tests {
             "POST",
             "/ctrl",
             "",
-            r#"{"auto_aim":false,"weakpoint_only":true,"visible_only":false,"aim_fov_deg":360,"combat_range_m":185,"autofire":false,"allow_melee":true}"#,
+            r#"{"auto_aim":false,"weakpoint_only":true,"visible_only":false,"los_from_camera":true,"aim_fov_deg":360,"combat_range_m":185,"autofire":false,"allow_melee":true}"#,
             &shared,
             DEFAULT_TAS_PORT,
         );
@@ -3705,6 +3714,7 @@ pub(crate) mod tests {
         assert!(!reloaded.auto_aim);
         assert!(reloaded.weakpoint_only);
         assert!(!reloaded.visible_only);
+        assert!(reloaded.los_from_camera);
         assert!((reloaded.aim_fov_deg - 360.0).abs() < 1e-3);
         assert!((reloaded.combat_range_m - 185.0).abs() < 1e-3);
         assert!(!reloaded.autofire);

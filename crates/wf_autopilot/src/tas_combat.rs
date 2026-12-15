@@ -156,6 +156,8 @@ pub struct CombatEvalInput<'a> {
     pub sight_geom: Option<&'a Geometry>,
     /// Static world collision geometry (fences, railings, walls) for muzzle/eye occlusion.
     pub coll_geom: Option<&'a Geometry>,
+    /// LOS ray origin; `None` = eye above the player.
+    pub los_origin: Option<[f32; 3]>,
     pub weapon: WeaponState,
     pub candidates: &'a [CombatCandidate],
     /// True during Free Frames / between rooms when topping up a partial magazine is safe.
@@ -215,6 +217,7 @@ impl TasCombat {
         let mut out = CombatDirective::default();
         let eye = [inp.player_pos[0], inp.player_pos[1] + EYE_HEIGHT_M, inp.player_pos[2]];
         let muzzle = [inp.player_pos[0], inp.player_pos[1] + MUZZLE_HEIGHT_M, inp.player_pos[2]];
+        let los_eye = inp.los_origin.unwrap_or(eye);
         let non_weapon_mode = inp.mode == MoveMode::OperatorSling || inp.in_wukong_cloud;
 
         let active_spec = self.policy.spec_for(inp.weapon.active_slot);
@@ -294,7 +297,7 @@ impl TasCombat {
                     TargetKind::DestructibleGrate | TargetKind::DestructibleLoot
                 )
             {
-                let Some(wp) = select_best_weakpoint(inp.sight_geom, inp.coll_geom, eye, muzzle, c) else {
+                let Some(wp) = select_best_weakpoint(inp.sight_geom, inp.coll_geom, los_eye, muzzle, c) else {
                     continue;
                 };
                 wp.pos
@@ -304,7 +307,7 @@ impl TasCombat {
                 let Some(pt) = select_clear_aim_point(
                     inp.sight_geom,
                     inp.coll_geom,
-                    eye,
+                    los_eye,
                     muzzle,
                     c,
                     base_aim,

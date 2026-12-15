@@ -987,6 +987,24 @@ export const CombatTab: Component<CombatTabProps> = (props) => {
             "cursor-not-allowed opacity-60": !props.connected,
           }}
         >
+          <span>Проверять видимость от камеры (а не от позиции игрока)</span>
+          <input
+            type="checkbox"
+            disabled={!props.connected}
+            data-testid="toggle-los-from-camera"
+            checked={props.snapshot.losFromCamera}
+            onChange={(e) => props.onCtrl({ los_from_camera: e.currentTarget.checked })}
+            class="wf-checkbox h-3.5 w-3.5"
+          />
+        </label>
+
+        <label
+          class="flex items-center justify-between rounded-md px-2 py-1.5"
+          classList={{
+            "cursor-pointer hover:bg-[var(--wf-surface-hi)]": props.connected,
+            "cursor-not-allowed opacity-60": !props.connected,
+          }}
+        >
           <span>Наводиться только на слабые места (макс. множитель урона)</span>
           <input
             type="checkbox"

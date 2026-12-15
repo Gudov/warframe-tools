@@ -682,6 +682,7 @@ export interface StateResponse {
   auto_aim_on?: boolean;
   weakpoint_only?: boolean;
   visible_only?: boolean;
+  los_from_camera?: boolean;
   aim_smoothness?: number;
   aim_fov_deg?: number;
   combat_range_m?: number;
@@ -714,6 +715,7 @@ export interface CtrlPayload {
   auto_aim?: boolean;
   weakpoint_only?: boolean;
   visible_only?: boolean;
+  los_from_camera?: boolean;
   aim_smoothness?: number;
   aim_fov_deg?: number;
   combat_range_m?: number;
@@ -894,6 +896,7 @@ export interface OverlaySnapshot {
   autoAimOn: boolean;
   weakpointOnly: boolean;
   visibleOnly: boolean;
+  losFromCamera: boolean;
   aimSmoothness: number;
   aimFovDeg: number;
   combatRangeM: number;
@@ -1140,6 +1143,7 @@ export function defaultOverlaySnapshot(): OverlaySnapshot {
     autoAimOn: true,
     weakpointOnly: false,
     visibleOnly: true,
+    losFromCamera: false,
     aimSmoothness: 0.25,
     aimFovDeg: 100,
     combatRangeM: 45,

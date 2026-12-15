@@ -302,6 +302,7 @@ export function normalizeStateResponse(raw: Partial<StateResponse>): OverlaySnap
     autoAimOn: raw.auto_aim_on ?? true,
     weakpointOnly: Boolean(raw.weakpoint_only),
     visibleOnly: raw.visible_only ?? true,
+    losFromCamera: raw.los_from_camera ?? false,
     aimSmoothness: finiteNumber(raw.aim_smoothness, 0.25),
     aimFovDeg: finiteNumber(raw.aim_fov_deg, 100),
     combatRangeM: finiteNumber(raw.combat_range_m, 45),

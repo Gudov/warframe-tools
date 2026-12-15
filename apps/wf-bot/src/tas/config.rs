@@ -43,6 +43,7 @@ pub struct UnifiedTasConfig {
     pub auto_aim: bool,
     pub weakpoint_only: bool,
     pub visible_only: bool,
+    pub los_from_camera: bool,
     pub aim_smoothness: f32,
     pub aim_fov_deg: f32,
     pub aim_human: AimHumanConfig,
@@ -71,6 +72,7 @@ impl UnifiedTasConfig {
             auto_aim: true,
             weakpoint_only: false,
             visible_only: true,
+            los_from_camera: false,
             aim_smoothness: 0.25,
             aim_fov_deg: 100.0,
             aim_human: AimHumanConfig::default_const(),
@@ -230,6 +232,7 @@ impl UnifiedTasConfig {
             ("auto_aim", self.auto_aim.to_string()),
             ("weakpoint_only", self.weakpoint_only.to_string()),
             ("visible_only", self.visible_only.to_string()),
+            ("los_from_camera", self.los_from_camera.to_string()),
             ("aim_smoothness", self.aim_smoothness.to_string()),
             ("aim_fov_deg", self.aim_fov_deg.to_string()),
             ("combat_range_m", self.combat_range_m.to_string()),
@@ -408,6 +411,10 @@ impl UnifiedTasConfig {
             "visible_only" => {
                 let Some(b) = val.as_bool() else { return false };
                 self.visible_only = b;
+            }
+            "los_from_camera" => {
+                let Some(b) = val.as_bool() else { return false };
+                self.los_from_camera = b;
             }
             "aim_smoothness" => {
                 let Some(f) = val.as_f32() else { return false };
@@ -966,6 +973,7 @@ mod tests {
         cfg.auto_aim = false;
         cfg.weakpoint_only = true;
         cfg.visible_only = false;
+        cfg.los_from_camera = true;
         cfg.aim_smoothness = 0.0;
         cfg.aim_fov_deg = 360.0;
         cfg.combat_range_m = 255.0;
@@ -1014,6 +1022,7 @@ mod tests {
         assert!(!reloaded.auto_aim);
         assert!(reloaded.weakpoint_only);
         assert!(!reloaded.visible_only);
+        assert!(reloaded.los_from_camera);
         assert!((reloaded.aim_smoothness - 0.0).abs() < 1e-6);
         assert!((reloaded.aim_fov_deg - 360.0).abs() < 1e-6);
         assert!((reloaded.combat_range_m - 255.0).abs() < 1e-6);
