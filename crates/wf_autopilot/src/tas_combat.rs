@@ -156,7 +156,8 @@ pub struct CombatEvalInput<'a> {
     pub sight_geom: Option<&'a Geometry>,
     /// Static world collision geometry (fences, railings, walls) for muzzle/eye occlusion.
     pub coll_geom: Option<&'a Geometry>,
-    /// Origin of every LOS ray (sight + collision, incl. the muzzle ray); `None` = player eye/muzzle.
+    /// Camera line-of-sight mode: every ray starts at the camera and no body muzzle is checked
+    /// (the game fires from the camera); `None` = player eye + muzzle.
     pub los_origin: Option<[f32; 3]>,
     pub weapon: WeaponState,
     pub candidates: &'a [CombatCandidate],
@@ -218,8 +219,8 @@ impl TasCombat {
         let eye = [inp.player_pos[0], inp.player_pos[1] + EYE_HEIGHT_M, inp.player_pos[2]];
         let muzzle = [inp.player_pos[0], inp.player_pos[1] + MUZZLE_HEIGHT_M, inp.player_pos[2]];
         let los_eye = inp.los_origin.unwrap_or(eye);
-        // With a custom LOS origin (camera) the body-based muzzle ray would veto targets the camera sees over.
-        let muzzle = inp.los_origin.unwrap_or(muzzle);
+        // Camera mode: the game fires from the camera, so the body muzzle is not checked at all.
+        let muzzle = inp.los_origin.map_or(Some(muzzle), |_| None);
         let non_weapon_mode = inp.mode == MoveMode::OperatorSling || inp.in_wukong_cloud;
 
         let active_spec = self.policy.spec_for(inp.weapon.active_slot);
@@ -424,7 +425,7 @@ fn los_clear(
     coll_geom: Option<&Geometry>,
     kind: TargetKind,
     eye: [f32; 3],
-    muzzle: [f32; 3],
+    muzzle: Option<[f32; 3]>,
     target: [f32; 3],
 ) -> bool {
     if sight_geom.is_some_and(|g| g.blocked(eye, target)) {
@@ -433,7 +434,9 @@ fn los_clear(
     // DestructibleGrate/DestructibleLoot may have a collider around their own center; only check
     // coll_geom (eye + muzzle rays) for live targets so fences/railings below eye level block fire.
     if !matches!(kind, TargetKind::DestructibleGrate | TargetKind::DestructibleLoot)
-        && coll_geom.is_some_and(|g| g.blocked(eye, target) || g.blocked(muzzle, target))
+        && coll_geom.is_some_and(|g| {
+            g.blocked(eye, target) || muzzle.is_some_and(|m| g.blocked(m, target))
+        })
     {
         return false;
     }
@@ -444,7 +447,7 @@ fn select_best_weakpoint(
     sight_geom: Option<&Geometry>,
     coll_geom: Option<&Geometry>,
     eye: [f32; 3],
-    muzzle: [f32; 3],
+    muzzle: Option<[f32; 3]>,
     c: &CombatCandidate,
 ) -> Option<Weakpoint> {
     let mut best: Option<(Weakpoint, f32)> = None;
@@ -482,7 +485,7 @@ fn select_clear_aim_point(
     sight_geom: Option<&Geometry>,
     coll_geom: Option<&Geometry>,
     eye: [f32; 3],
-    muzzle: [f32; 3],
+    muzzle: Option<[f32; 3]>,
     c: &CombatCandidate,
     base_aim: [f32; 3],
 ) -> Option<[f32; 3]> {

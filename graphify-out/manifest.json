@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "crates/wf_autopilot/src/tas_combat.rs": {
-    "mtime": 1797341227.4399958,
-    "seen": 1797341270.4480581,
-    "ast_hash": "faf47531be7702045e0071f75a810abd",
+    "mtime": 1797342057.9633133,
+    "seen": 1797342111.416772,
+    "ast_hash": "187514e0d7c3507849fac37092c05aa1",
     "semantic_hash": ""
   },
   "crates/wf_autopilot/tests/tas_abilities_tests.rs": {
@@ -1320,8 +1320,8 @@
     "semantic_hash": ""
   },
   "config/abilities.json": {
-    "mtime": 1797341286.395156,
-    "seen": 1797341578.0111675,
+    "mtime": 1797341858.8407898,
+    "seen": 1797342111.4167485,
     "ast_hash": "2636008e02c1881e66bf0cd9d8ba302f",
     "semantic_hash": ""
   }
