@@ -468,7 +468,7 @@ fn combat_los_origin_from_camera_sees_over_low_cover() {
         mode: MoveMode::ParkourGround,
         in_wukong_cloud: false,
         sight_geom: Some(&wall),
-        coll_geom: None,
+        coll_geom: Some(&wall),
         los_origin: None,
         weapon: weapon_ok,
         candidates: &[capture],
@@ -480,7 +480,8 @@ fn combat_los_origin_from_camera_sees_over_low_cover() {
     let d_eye = combat.evaluate(&inp);
     assert_eq!(d_eye.action, CombatAction::None);
 
-    // Camera at 3.0 m looks over the wall: the head at 1.55 m becomes visible.
+    // Camera at 3.0 m looks over the wall: the head at 1.55 m becomes visible even though the
+    // body-based muzzle (1.0 m) ray still hits it.
     inp.los_origin = Some([0.0, 3.0, 0.0]);
     let d_cam = combat.evaluate(&inp);
     assert!(matches!(d_cam.action, CombatAction::Shoot { target_id: 99, .. }));

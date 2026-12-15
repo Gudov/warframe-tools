@@ -156,7 +156,7 @@ pub struct CombatEvalInput<'a> {
     pub sight_geom: Option<&'a Geometry>,
     /// Static world collision geometry (fences, railings, walls) for muzzle/eye occlusion.
     pub coll_geom: Option<&'a Geometry>,
-    /// LOS ray origin; `None` = eye above the player.
+    /// Origin of every LOS ray (sight + collision, incl. the muzzle ray); `None` = player eye/muzzle.
     pub los_origin: Option<[f32; 3]>,
     pub weapon: WeaponState,
     pub candidates: &'a [CombatCandidate],
@@ -218,6 +218,8 @@ impl TasCombat {
         let eye = [inp.player_pos[0], inp.player_pos[1] + EYE_HEIGHT_M, inp.player_pos[2]];
         let muzzle = [inp.player_pos[0], inp.player_pos[1] + MUZZLE_HEIGHT_M, inp.player_pos[2]];
         let los_eye = inp.los_origin.unwrap_or(eye);
+        // With a custom LOS origin (camera) the body-based muzzle ray would veto targets the camera sees over.
+        let muzzle = inp.los_origin.unwrap_or(muzzle);
         let non_weapon_mode = inp.mode == MoveMode::OperatorSling || inp.in_wukong_cloud;
 
         let active_spec = self.policy.spec_for(inp.weapon.active_slot);
