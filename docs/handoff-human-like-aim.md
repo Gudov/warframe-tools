@@ -33,7 +33,7 @@ Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ba
 | D7 | `aim_*` keys travel over `POST /tune` (not `/ctrl`) and persist through `full_persisted_entries()` | numeric tuning is the TuneTab idiom; upstream already has the persistence registry |
 | D8 | Engine delivery: `CONFIG` snapshot per tick in the arbiter loop | one edit site; does not grow the lock-free `PlannerDirective` slot payload |
 | D9 | UI lives in `CombatTab` (`TabViews.tsx`) using native `<details>` groups and number inputs | no new tab, no new controls; main window is 1240×800 |
-| D10 | 3 built-in profiles (Быстрый / Сбалансированный / Выразительный) | requested; their values are starting points, not calibrations |
+| D10 | 3 built-in profiles (Медленный / Обычный / Быстрый), re-based on 15 Dec 2026 on the owner's live-tuned setup (§3.10) | requested; their values are starting points, not calibrations |
 | D11 | RNG = SplitMix64 promoted from the test helper + Box–Muller | zero dependencies; already in the repo |
 | D12 | Human state is **not** reset on owner switch or `flush_all()` | re-reacting on every CombatAim↔Locomotion flip would starve aiming |
 | D13 | Out of scope: event-tempo/ISI layer, Bezier paths, delta-lognormal, ABCurves, recoil compensation, locomotion turns | unconfirmed or not needed for v1 (§10) |
@@ -47,7 +47,7 @@ Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ba
 | C — UI (`wf-bot/ui`) | ☑ implemented, reviewed, tests green |
 | D — live validation | ☐ not run (needs the game and the owner's consent) |
 
-Implementation notes (15 Dec 2026) — defects of the first draft, fixed in place and annotated where they occur: feed-forward sign (§3.2); hard accel clamp (§3.2 step 4); 26 keys, not 28 (§0.1, §3.6, §3.9, §4, §6); profiles post 11 keys (§3.9, §3.10); `apply_field` parses by the stored type (§3.8); `AimVal` has no `Eq` and `step` returns four values (§3.6); `wf-bot` has no lib target (§5). Lane A also initialised the tremor frequency inside its band at the first movement, and T3 / T8 lower `aim_flick_deg` to 1 so that a 2° error pulses at all. The first live test showed the aim buzzing by one mouse count near the target: the Track feed-forward credited the generator's continuous delta instead of the count the quantizer emitted, so it read every rounding error as target motion; `step` now takes the emitted delta (§3.2).
+Implementation notes (15 Dec 2026) — defects of the first draft, fixed in place and annotated where they occur: feed-forward sign (§3.2); hard accel clamp (§3.2 step 4); 26 keys, not 28 (§0.1, §3.6, §3.9, §4, §6); profiles post 12 keys (§3.9, §3.10); `apply_field` parses by the stored type (§3.8); `AimVal` has no `Eq` and `step` returns four values (§3.6); `wf-bot` has no lib target (§5). Lane A also initialised the tremor frequency inside its band at the first movement, and T3 / T8 lower `aim_flick_deg` to 1 so that a 2° error pulses at all. The first live test showed the aim buzzing by one mouse count near the target: the Track feed-forward credited the generator's continuous delta instead of the count the quantizer emitted, so it read every rounding error as target motion; `step` now takes the emitted delta (§3.2). Later the same day the profile ladder was re-based on the owner's live-tuned setup: `Медленный` / `Обычный` / `Быстрый`, 12 keys (§3.10); the engine defaults stayed, so neither a fresh config nor the section reset presses a profile.
 
 ## 1. Research basis → what the generator must reproduce
 
@@ -384,7 +384,7 @@ Host: a new card in `CombatTab` after the "Плавность наводки" bl
 | Element | Behaviour | `data-testid` |
 |---|---|---|
 | Enable toggle | `onTune({ aim_human: !tune.aim_human })`; reads `props.tune.aim_human` | `aim-human-toggle` |
-| 3 profile buttons (segmented, `aria-pressed`) | `onTune({...profilePatch})` for the 11 varying keys (§3.10) | `aim-profile-fast` / `-balanced` / `-expressive` |
+| 3 profile buttons (segmented, `aria-pressed`) | `onTune({...profilePatch})` for the 12 varying keys (§3.10) | `aim-profile-slow` / `-normal` / `-fast` |
 | Native `<details><summary>Подробная настройка</summary>` | 6 groups of numeric fields: Реакция, Баллистика, Перелёт и коррекция, Шум, Сопровождение, Прочее | `aim-input-${key}` per field |
 | Section reset | `onTune({...AIM_DEFAULTS})` for the 25 numeric keys (does not touch `aim_human`) | `aim-reset-btn` |
 | Smoothness slider `:578-592` | `disabled` when `tune.aim_human`; one-line hint that the human mode drives the camera | keep `slider-aim-smoothness` |
@@ -397,19 +397,22 @@ Host: a new card in `CombatTab` after the "Плавность наводки" bl
 
 ### 3.10 Profiles (starting values, not calibrated)
 
-| Key | Быстрый | Сбалансированный (= defaults) | Выразительный |
-|---|---|---|---|
-| `aim_react_mu_ms` | 140 | 220 | 280 |
-| `aim_react_sigma_ms` | 30 | 50 | 80 |
-| `aim_react_tau_ms` | 80 | 150 | 220 |
-| `aim_fitts_b_ms` | 85 | 108 | 135 |
-| `aim_overshoot_prob` | 0.08 | 0.18 | 0.28 |
-| `aim_overshoot_mag_min` / `_max` | 1.01 / 1.04 | 1.02 / 1.08 | 1.03 / 1.12 |
-| `aim_tremor_amp_px_min` / `_max` | 0.10 / 0.30 | 0.15 / 0.55 | 0.25 / 0.80 |
-| `aim_drift_sigma_px` | 0.25 | 0.5 | 0.9 |
-| `aim_correction_frac` | 0.06 | 0.10 | 0.14 |
+Re-based on 15 Dec 2026. `Медленный` is the owner's live-tuned setup (`config/tas.toml`), copied verbatim for every key that differs from the defaults; `Обычный` = ×0.75 and `Быстрый` = ×0.5 of it per key, rounded half-up to the field step (overshoot magnitudes: the part above 1.0). They replace the first draft's Быстрый / Сбалансированный / Выразительный.
 
-A profile posts exactly these 11 keys (balanced = the default values of those keys). Everything else keeps the user's values. Since `POST /tune` is all-or-nothing, an older daemon rejects the whole profile with a 400 (shown in the error banner).
+| Key | Медленный (= owner's setup) | Обычный | Быстрый |
+|---|---|---|---|
+| `aim_react_mu_ms` | 80 | 60 | 40 |
+| `aim_react_sigma_ms` | 20 | 15 | 10 |
+| `aim_react_tau_ms` | 60 | 45 | 30 |
+| `aim_fitts_b_ms` | 85 | 64 | 43 |
+| `aim_overshoot_prob` | 0.08 | 0.06 | 0.04 |
+| `aim_overshoot_mag_min` / `_max` | 1.01 / 1.04 | 1.01 / 1.03 | 1.01 / 1.02 |
+| `aim_tremor_amp_px_min` / `_max` | 0 / 0.05 | 0 / 0.05 | 0 / 0.05 |
+| `aim_drift_sigma_px` | 0.25 | 0.2 | 0.15 |
+| `aim_drift_theta_ms` | 500 | 400 | 250 |
+| `aim_correction_frac` | 0.06 | 0.05 | 0.03 |
+
+A profile posts exactly these 12 keys. Everything else keeps the user's values. The engine defaults (§4: 220 ms reaction) are unchanged and match no profile, so a fresh config or the section reset presses no button. Since `POST /tune` is all-or-nothing, an older daemon rejects the whole profile with a 400 (shown in the error banner). At 40 ms `Быстрый` sits far below the researched human mean (μ ≈ 0.22 s, §1.1): fast, but no longer plausibly human.
 
 ## 4. Parameters (26 keys; units are what the UI shows)
 

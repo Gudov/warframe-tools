@@ -116,48 +116,60 @@ async function openCombatTab() {
   return view;
 }
 
-// Hand-copied from docs/handoff-human-like-aim.md §3.10: the 11 keys each profile posts.
-const FAST_PATCH = {
-  aim_react_mu_ms: 140,
-  aim_react_sigma_ms: 30,
-  aim_react_tau_ms: 80,
+// Hand-copied from docs/handoff-human-like-aim.md §3.10: the 12 keys each profile posts.
+const PROFILE_IDS = ["slow", "normal", "fast"] as const;
+
+const SLOW_PATCH = {
+  aim_react_mu_ms: 80,
+  aim_react_sigma_ms: 20,
+  aim_react_tau_ms: 60,
   aim_fitts_b_ms: 85,
   aim_overshoot_prob: 0.08,
   aim_overshoot_mag_min: 1.01,
   aim_overshoot_mag_max: 1.04,
-  aim_tremor_amp_px_min: 0.1,
-  aim_tremor_amp_px_max: 0.3,
+  aim_tremor_amp_px_min: 0,
+  aim_tremor_amp_px_max: 0.05,
   aim_drift_sigma_px: 0.25,
+  aim_drift_theta_ms: 500,
   aim_correction_frac: 0.06,
 };
 
-const BALANCED_PATCH = {
-  aim_react_mu_ms: 220,
-  aim_react_sigma_ms: 50,
-  aim_react_tau_ms: 150,
-  aim_fitts_b_ms: 108,
-  aim_overshoot_prob: 0.18,
-  aim_overshoot_mag_min: 1.02,
-  aim_overshoot_mag_max: 1.08,
-  aim_tremor_amp_px_min: 0.15,
-  aim_tremor_amp_px_max: 0.55,
-  aim_drift_sigma_px: 0.5,
-  aim_correction_frac: 0.1,
+const NORMAL_PATCH = {
+  aim_react_mu_ms: 60,
+  aim_react_sigma_ms: 15,
+  aim_react_tau_ms: 45,
+  aim_fitts_b_ms: 64,
+  aim_overshoot_prob: 0.06,
+  aim_overshoot_mag_min: 1.01,
+  aim_overshoot_mag_max: 1.03,
+  aim_tremor_amp_px_min: 0,
+  aim_tremor_amp_px_max: 0.05,
+  aim_drift_sigma_px: 0.2,
+  aim_drift_theta_ms: 400,
+  aim_correction_frac: 0.05,
 };
 
-const EXPRESSIVE_PATCH = {
-  aim_react_mu_ms: 280,
-  aim_react_sigma_ms: 80,
-  aim_react_tau_ms: 220,
-  aim_fitts_b_ms: 135,
-  aim_overshoot_prob: 0.28,
-  aim_overshoot_mag_min: 1.03,
-  aim_overshoot_mag_max: 1.12,
-  aim_tremor_amp_px_min: 0.25,
-  aim_tremor_amp_px_max: 0.8,
-  aim_drift_sigma_px: 0.9,
-  aim_correction_frac: 0.14,
+const FAST_PATCH = {
+  aim_react_mu_ms: 40,
+  aim_react_sigma_ms: 10,
+  aim_react_tau_ms: 30,
+  aim_fitts_b_ms: 43,
+  aim_overshoot_prob: 0.04,
+  aim_overshoot_mag_min: 1.01,
+  aim_overshoot_mag_max: 1.02,
+  aim_tremor_amp_px_min: 0,
+  aim_tremor_amp_px_max: 0.05,
+  aim_drift_sigma_px: 0.15,
+  aim_drift_theta_ms: 250,
+  aim_correction_frac: 0.03,
 };
+
+/** `aria-pressed` of the three profile buttons in slow → normal → fast order. */
+function profilePressed(getByTestId: (id: string) => HTMLElement) {
+  return PROFILE_IDS.map((id) =>
+    getByTestId(`aim-profile-${id}`).getAttribute("aria-pressed"),
+  );
+}
 
 // Hand-copied from §4: every numeric key with its default and [min, max, step] as the UI shows it.
 const SPEC: Record<string, { default: number; min: number; max: number; step: number }> = {
@@ -239,32 +251,41 @@ describe("human-like aim panel", () => {
     ]);
   });
 
-  it("U3: profiles post exactly their 11 keys and mark the matching one as pressed", async () => {
+  it("U3: profiles post the same 12 keys, each tier no slower than the previous, and mark the matching one as pressed", async () => {
     const calls = mockDaemon();
     const { getByTestId } = await openCombatTab();
 
-    const pressed = () =>
-      ["fast", "balanced", "expressive"].map((id) =>
-        getByTestId(`aim-profile-${id}`).getAttribute("aria-pressed"),
-      );
-    // Defaults are the balanced profile, also after the daemon's f32 round trip.
-    expect(pressed()).toEqual(["false", "true", "false"]);
+    // The engine defaults (220 ms) are slower than every profile: nothing is pressed.
+    expect(profilePressed(getByTestId)).toEqual(["false", "false", "false"]);
     expect((getByTestId("aim-input-aim_pulse_depth_min") as HTMLInputElement).value).toBe("0.92");
 
-    fireEvent.click(getByTestId("aim-profile-fast"));
-    fireEvent.click(getByTestId("aim-profile-balanced"));
-    fireEvent.click(getByTestId("aim-profile-expressive"));
-
-    expect(tunePosts(calls)).toEqual([FAST_PATCH, BALANCED_PATCH, EXPRESSIVE_PATCH]);
-    expect(pressed()).toEqual(["false", "false", "true"]);
-
-    for (const key of Object.keys(FAST_PATCH)) {
-      expect(BALANCED_PATCH[key as keyof typeof BALANCED_PATCH]).toBe(
-        AIM_NUMERIC_DEFAULTS[key as keyof typeof AIM_NUMERIC_DEFAULTS],
-      );
+    for (const id of PROFILE_IDS) {
+      fireEvent.click(getByTestId(`aim-profile-${id}`));
     }
-    expect(Object.keys(FAST_PATCH)).toHaveLength(11);
-    expect(gridOffset({ ...FAST_PATCH, ...EXPRESSIVE_PATCH })).toBeLessThan(1e-6);
+
+    expect(tunePosts(calls)).toEqual([SLOW_PATCH, NORMAL_PATCH, FAST_PATCH]);
+    expect(profilePressed(getByTestId)).toEqual(["false", "false", "true"]);
+
+    expect(Object.keys(SLOW_PATCH)).toHaveLength(12);
+    expect(Object.keys(NORMAL_PATCH)).toEqual(Object.keys(SLOW_PATCH));
+    expect(Object.keys(FAST_PATCH)).toEqual(Object.keys(SLOW_PATCH));
+    expect(gridOffset({ ...SLOW_PATCH, ...NORMAL_PATCH, ...FAST_PATCH })).toBeLessThan(1e-6);
+    // A faster tier never carries a larger value.
+    for (const [key, slow] of Object.entries(SLOW_PATCH)) {
+      const normal = NORMAL_PATCH[key as keyof typeof SLOW_PATCH];
+      expect(normal).toBeLessThanOrEqual(slow);
+      expect(FAST_PATCH[key as keyof typeof SLOW_PATCH]).toBeLessThanOrEqual(normal);
+    }
+  });
+
+  it("U3b: a tune carrying the owner's setup shows `slow` as pressed, also after the f32 round trip", async () => {
+    const asF32 = Object.fromEntries(
+      Object.entries(SLOW_PATCH).map(([key, value]) => [key, Math.fround(value)]),
+    );
+    mockDaemon({ ...DAEMON_TUNE, ...asF32 });
+    const { getByTestId } = await openCombatTab();
+
+    expect(profilePressed(getByTestId)).toEqual(["true", "false", "false"]);
   });
 
   it("U4: the section reset posts the numeric defaults only and covers every field", async () => {
@@ -272,17 +293,13 @@ describe("human-like aim panel", () => {
     const { getByTestId, container } = await openCombatTab();
 
     fireEvent.click(getByTestId("aim-human-toggle"));
-    fireEvent.click(getByTestId("aim-profile-fast"));
+    fireEvent.click(getByTestId("aim-profile-slow"));
     fireEvent.click(getByTestId("aim-reset-btn"));
 
-    expect(tunePosts(calls)).toEqual([{ aim_human: true }, FAST_PATCH, NUMERIC_DEFAULTS]);
+    expect(tunePosts(calls)).toEqual([{ aim_human: true }, SLOW_PATCH, NUMERIC_DEFAULTS]);
     expect(Object.keys(tunePosts(calls)[2] as object)).toHaveLength(25);
-    // The reset restores the balanced defaults and leaves the switch alone.
-    expect(
-      ["fast", "balanced", "expressive"].map((id) =>
-        getByTestId(`aim-profile-${id}`).getAttribute("aria-pressed"),
-      ),
-    ).toEqual(["false", "true", "false"]);
+    // The reset restores the engine defaults (no profile) and leaves the switch alone.
+    expect(profilePressed(getByTestId)).toEqual(["false", "false", "false"]);
     expect((getByTestId("aim-human-toggle") as HTMLButtonElement).getAttribute("aria-pressed")).toBe(
       "true",
     );
