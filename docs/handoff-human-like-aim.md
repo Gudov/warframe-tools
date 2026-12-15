@@ -47,7 +47,7 @@ Add an opt-in "human-like" combat aiming mode to `wf-bot`: reaction delay → ba
 | C — UI (`wf-bot/ui`) | ☑ implemented, reviewed, tests green |
 | D — live validation | ☐ not run (needs the game and the owner's consent) |
 
-Implementation notes (15 Dec 2026) — defects of the first draft, fixed in place and annotated where they occur: feed-forward sign (§3.2); hard accel clamp (§3.2 step 4); 26 keys, not 28 (§0.1, §3.6, §3.9, §4, §6); profiles post 11 keys (§3.9, §3.10); `apply_field` parses by the stored type (§3.8); `AimVal` has no `Eq` and `step` returns four values (§3.6); `wf-bot` has no lib target (§5). Lane A also initialised the tremor frequency inside its band at the first movement, and T3 / T8 lower `aim_flick_deg` to 1 so that a 2° error pulses at all.
+Implementation notes (15 Dec 2026) — defects of the first draft, fixed in place and annotated where they occur: feed-forward sign (§3.2); hard accel clamp (§3.2 step 4); 26 keys, not 28 (§0.1, §3.6, §3.9, §4, §6); profiles post 11 keys (§3.9, §3.10); `apply_field` parses by the stored type (§3.8); `AimVal` has no `Eq` and `step` returns four values (§3.6); `wf-bot` has no lib target (§5). Lane A also initialised the tremor frequency inside its band at the first movement, and T3 / T8 lower `aim_flick_deg` to 1 so that a 2° error pulses at all. The first live test showed the aim buzzing by one mouse count near the target: the Track feed-forward credited the generator's continuous delta instead of the count the quantizer emitted, so it read every rounding error as target motion; `step` now takes the emitted delta (§3.2).
 
 ## 1. Research basis → what the generator must reproduce
 
@@ -156,8 +156,10 @@ fn human_camera(&mut self, frame: &mut TasInputFrame, basis: CameraBasis,
         err_yaw, err_pitch, now_ms, dt, &self.aim_human,
         URGENT_CAM_VEL_RAD_S, URGENT_CAM_ACCEL_RAD_S2,
         self.calibrator.px_per_rad_x, self.calibrator.px_per_rad_y,
+        self.human_applied,
     );
     let (dx, dy) = self.scurve.quantize_subpixel(dyaw, dpitch);
+    self.human_applied = (dx as f32 / px_x, -(dy as f32) / px_y); // what the camera really got; fed back next tick
     frame.mouse_dx = dx;
     frame.mouse_dy = dy;
     self.record_mouse_output(frame, basis, now_ms, matrix_seq, dx, dy); // extracted from :726-735
@@ -183,7 +185,6 @@ pub struct HumanAimState {
     spring_vel: (f32, f32),      // rad/s, Track servo
     target_vel: (f32, f32),      // EMA of target motion not explained by our own deltas (feed-forward), rad/s
     prev_err: Option<(f32, f32)>,
-    prev_delta: (f32, f32),
     drift: (f32, f32),           // OU position per axis, rad
     tremor: [(f32 /*phase rad*/, f32 /*hz*/, f32 /*amp rad*/); 2],
     prev_noise_pos: (f32, f32),  // drift + tremor position emitted last tick
@@ -222,7 +223,11 @@ Pulse:  s   = min((now - t0_ms) / 1000 / mt, 1)
 Track:  if |err| > deadzone (0.003 rad):  a = omega^2 * err - 2*zeta*omega*spring_vel
                                              spring_vel += a * dt
         else:                               spring_vel = 0
-        target_vel = lerp(target_vel, (err - prev_err + prev_delta) / dt, alpha = 0.3)   // feed-forward: target motion our own delta did not cause (err -= delta)
+        target_vel = lerp(target_vel, (err - prev_err + applied_prev) / dt, alpha = 0.3)
+            // feed-forward: target motion our own delta did not cause (err -= delta). applied_prev = the delta
+            // the previous tick really emitted, after the quantizer rounded it to mouse counts (passed in by
+            // the arbiter). Crediting the generator's continuous delta reads the rounding error as target motion
+            // and buzzes the aim by one count almost every tick (47 emissions/s in the first live test).
         motion = (spring_vel + target_vel) * dt
 
 plan_pulse(err, sub):
@@ -253,7 +258,7 @@ delta_i   *= 1 + sdn_k * N(0,1)        (per axis, only when delta_i != 0)
 clamp each axis: |delta_i| <= v_cap * dt;  |delta_i - prev_omega_i * dt| <= a_cap * dt²
          (position increments: this bounds |omega - prev_omega| <= a_cap * dt even when dt changes between ticks)
 omega = delta / dt;  alpha = (omega - prev_omega) / dt
-prev_err = err; prev_delta = delta; prev_noise_pos = noise_pos; prev_omega = omega
+prev_err = err; prev_noise_pos = noise_pos; prev_omega = omega
 return (delta.0, delta.1, omega, alpha)
 ```
 
@@ -287,7 +292,7 @@ Seeding: `reseed(0)` = clock (`std::time::SystemTime` nanos; allowed by the impo
 | `aim_seed` changed | `human.reseed(seed)` |
 | owner switch / `flush_all()` | **nothing** (D12). The phase clock is `now_ms`-based, so a pulse resumes correctly when `CombatAim` returns. |
 
-`reset()`: phase = Track, spring_vel = 0, target_vel = 0, prev_err = None, prev_delta = 0, drift = 0, prev_noise_pos = 0, prev_omega = 0.
+`reset()`: phase = Track, spring_vel = 0, target_vel = 0, prev_err = None, drift = 0, prev_noise_pos = 0, prev_omega = 0.
 
 ### 3.6 Config surface (Rust API contract — lanes A and B code against this)
 
@@ -340,7 +345,8 @@ impl HumanAimState {
     pub fn reseed(&mut self, seed: u32);
     pub fn phase(&self) -> Phase;                             // `pub enum Phase { Track, React{..}, Pulse{..} }`
     pub fn step(&mut self, err_yaw: f32, err_pitch: f32, now_ms: u64, dt_s: f32,
-                p: &AimHumanParams, v_cap: f32, a_cap: f32, px_per_rad_x: f32, px_per_rad_y: f32)
+                p: &AimHumanParams, v_cap: f32, a_cap: f32, px_per_rad_x: f32, px_per_rad_y: f32,
+                applied_prev: (f32, f32))   // delta really emitted last tick, rad (after quantization)
         -> (f32, f32, (f32, f32), (f32, f32)); // dyaw, dpitch, omega, alpha -- see §3.1
 }
 pub struct Rng { /* ... */ }
@@ -470,6 +476,7 @@ Harness: drive `HumanAimState::step` at 14 ms steps with `px_per_rad = 420`, cap
 | T7 | `track_follows_mover_without_lag` | closed-loop, target drifting at 0.4 rad/s, noise off: after 1 s the error < 0.5° |
 | T8 | `respects_kinematic_limits` | for 2°, 10°, 30°, 50° with defaults **and** with `fitts_b_ms = 20`: max `|Δ|/dt` ≤ 7.8, max `|alpha|` ≤ 44 (`aim_flick_deg = 1`, as T3) |
 | T8b | `accel_ceiling_holds_when_dt_changes_between_ticks` | `dt` alternating 18 / 14 ms, 30°, `fitts_b_ms = 20`: max `|alpha|` ≤ 44; the same schedule without the clamp exceeds 88, so the clamp is exercised |
+| — | `track_does_not_buzz_through_the_mouse_quantizer` | closed-loop through the arbiter's count quantizer, 30° flick, drift σ = 0.25 px, tremor ≤ 0.05 px: fewer than 10 single-count emissions per second once settled (47/s before the feed-forward credited the emitted count) |
 | T9 | `fixed_seed_is_reproducible` | two states, seed 7, noise on, 500 ticks with a moving target: identical `(dyaw, dpitch)` sequences |
 
 Regression guard: `cargo test -p wf_autopilot` stays green with no edits to existing tests (the branch is inert while `enabled` is false).

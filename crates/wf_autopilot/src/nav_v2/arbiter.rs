@@ -112,6 +112,8 @@ pub struct PredictiveInputArbiter {
     aim_human: AimHumanParams,
     /// Phase machine + RNG + noise of the opt-in human-like camera.
     human: HumanAimState,
+    /// Delta the human path emitted last tick (rad); its feed-forward credits what was sent.
+    human_applied: (f32, f32),
     min_mouse_interval_ms: u64,
     last_slew_ms: Option<u64>,
     last_mouse_seq: Option<u64>,
@@ -147,6 +149,7 @@ impl PredictiveInputArbiter {
             combat_aim_smoothness: 0.25,
             aim_human: AimHumanParams::from_config(AimHumanConfig::default_const()),
             human: HumanAimState::new(),
+            human_applied: (0.0, 0.0),
             min_mouse_interval_ms: 0,
             last_slew_ms: None,
             last_mouse_seq: None,
@@ -788,8 +791,13 @@ impl PredictiveInputArbiter {
             URGENT_CAM_ACCEL_RAD_S2,
             self.calibrator.px_per_rad_x,
             self.calibrator.px_per_rad_y,
+            self.human_applied,
         );
         let (dx, dy) = self.scurve.quantize_subpixel(dyaw, dpitch);
+        self.human_applied = (
+            dx as f32 / self.calibrator.px_per_rad_x,
+            -(dy as f32) / self.calibrator.px_per_rad_y,
+        );
         frame.mouse_dx = dx;
         frame.mouse_dy = dy;
         self.record_mouse_output(basis, now_ms, matrix_seq, dx, dy);

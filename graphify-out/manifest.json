@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "GLOSSARY.md": {
-    "mtime": 1797332160.571927,
-    "seen": 1797333962.8298478,
-    "ast_hash": "75dfa65e14dab51e6581972daf62e7a9",
+    "mtime": 1797336037.887923,
+    "seen": 1797336051.6925623,
+    "ast_hash": "ffe5315b11d11f744f82718a6312c601",
     "semantic_hash": ""
   },
   "config/overlay.lua": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "crates/wf_autopilot/src/nav_v2/arbiter.rs": {
-    "mtime": 1797333753.3346634,
-    "seen": 1797333962.8296978,
-    "ast_hash": "75c33ae81872c1adbe1988445dd83383",
+    "mtime": 1797335934.2319996,
+    "seen": 1797336051.6924052,
+    "ast_hash": "bf922ab3fad1ef3fd8c6e1b72fa5f040",
     "semantic_hash": ""
   },
   "crates/wf_autopilot/src/nav_v2/executor.rs": {
@@ -1284,9 +1284,9 @@
     "semantic_hash": ""
   },
   "docs/handoff-human-like-aim.md": {
-    "mtime": 1797333836.7952347,
-    "seen": 1797333962.829874,
-    "ast_hash": "f454ead0b2f216e7a95ed9ca4e422f99",
+    "mtime": 1797336037.8873775,
+    "seen": 1797336051.6925893,
+    "ast_hash": "18f4a553935dd54117392f37ac71eb62",
     "semantic_hash": ""
   },
   "apps/wf-bot/gen/schemas/linux-schema.json": {
@@ -1302,21 +1302,27 @@
     "semantic_hash": ""
   },
   "crates/wf_autopilot/src/aim_human.rs": {
-    "mtime": 1797333753.3386636,
-    "seen": 1797333962.8296802,
-    "ast_hash": "122a2c65032c0f0935f09fb465f9ba98",
+    "mtime": 1797335934.2229993,
+    "seen": 1797336051.6923869,
+    "ast_hash": "fb822517e72c24e066fbaac1ab44accb",
     "semantic_hash": ""
   },
   "crates/wf_autopilot/tests/aim_human_tests.rs": {
-    "mtime": 1797333744.2524924,
-    "seen": 1797333962.8297193,
-    "ast_hash": "73f33f07e6290bce6d53337869f54009",
+    "mtime": 1797335958.9434605,
+    "seen": 1797336051.6924286,
+    "ast_hash": "5021fd59015f6b736c62f76ec4159521",
     "semantic_hash": ""
   },
   "docs/adr/0033-selectable-camera-motion-law.md": {
-    "mtime": 1797333836.7955997,
-    "seen": 1797333962.8298666,
-    "ast_hash": "0864781800808024e9ea6861456e8015",
+    "mtime": 1797336037.8877065,
+    "seen": 1797336051.6925821,
+    "ast_hash": "777e5da9175f673a5d678c960c3e08cb",
+    "semantic_hash": ""
+  },
+  "config/abilities.json": {
+    "mtime": 1797335481.1198742,
+    "seen": 1797336051.69238,
+    "ast_hash": "2636008e02c1881e66bf0cd9d8ba302f",
     "semantic_hash": ""
   }
 }

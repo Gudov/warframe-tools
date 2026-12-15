@@ -54,6 +54,8 @@ fn drive(
     target: &dyn Fn(f32) -> (f32, f32),
 ) -> Vec<Sample> {
     let mut moved = (0.0f32, 0.0f32);
+    // Without a quantizer the emitted delta is the generator's own.
+    let mut applied = (0.0f32, 0.0f32);
     let mut out = Vec::with_capacity(ticks);
     for tick in 0..ticks {
         let tgt = target(tick_ms(tick) / 1000.0);
@@ -73,7 +75,9 @@ fn drive(
             A_CAP,
             PX_PER_RAD,
             PX_PER_RAD,
+            applied,
         );
+        applied = (dyaw, dpitch);
         if closed_loop {
             moved = (moved.0 + dyaw, moved.1 + dpitch);
         }
@@ -446,7 +450,8 @@ fn t8b_accel_ceiling_holds_when_dt_changes_between_ticks() {
             seed: 1,
             ..quiet()
         });
-        let (mut now_ms, mut moved, mut worst) = (0u64, 0.0f32, 0.0f32);
+        let (mut now_ms, mut moved, mut worst, mut applied) =
+            (0u64, 0.0f32, 0.0f32, (0.0f32, 0.0f32));
         for tick in 0..150usize {
             let dt_ms: u64 = if tick % 2 == 0 { 18 } else { 14 };
             let (dyaw, _, _, alpha) = state.step(
@@ -459,7 +464,9 @@ fn t8b_accel_ceiling_holds_when_dt_changes_between_ticks() {
                 a_cap,
                 PX_PER_RAD,
                 PX_PER_RAD,
+                applied,
             );
+            applied = (dyaw, 0.0);
             moved += dyaw;
             now_ms += dt_ms;
             worst = worst.max(alpha.0.abs());
@@ -474,6 +481,72 @@ fn t8b_accel_ceiling_holds_when_dt_changes_between_ticks() {
         unclamped > 2.0 * A_CAP,
         "max |alpha| without the clamp {unclamped:.1}"
     );
+}
+
+#[test]
+fn track_does_not_buzz_through_the_mouse_quantizer() {
+    // Mouse motion is integer counts, so the camera only moves by what the quantizer emits.
+    // Near a resting target the aim must stay put: a handful of one-count twitches per second
+    // at most (the feed-forward crediting a delta the camera never moved buzzes ~44 per second).
+    let d = 30.0_f32.to_radians();
+    let (mut state, p) = seeded(AimHumanConfig {
+        tremor_amp_px_min: 0.0,
+        tremor_amp_px_max: 0.05,
+        drift_sigma_px: 0.25,
+        drift_theta_ms: 500.0,
+        seed: 3,
+        ..AimHumanConfig::default_const()
+    });
+    let mut aim = (0.0f32, 0.0f32);
+    let (mut rem_x, mut rem_y) = (0.0f32, 0.0f32);
+    let mut applied = (0.0f32, 0.0f32);
+    let (mut emissions, mut flips, mut last_sign, mut worst) = (0u32, 0u32, 0, 0.0f32);
+    for tick in 0..358usize {
+        let err = (d - aim.0, -aim.1);
+        let (dyaw, dpitch, _, _) = state.step(
+            err.0,
+            err.1,
+            tick as u64 * STEP_MS,
+            DT,
+            &p,
+            V_CAP,
+            A_CAP,
+            PX_PER_RAD,
+            PX_PER_RAD,
+            applied,
+        );
+        // The arbiter's `quantize_subpixel`: round to counts, keep the remainder.
+        rem_x += dyaw * PX_PER_RAD;
+        rem_y += -dpitch * PX_PER_RAD;
+        let (dx, dy) = (rem_x.round() as i32, rem_y.round() as i32);
+        rem_x -= dx as f32;
+        rem_y -= dy as f32;
+        aim = (
+            aim.0 + dx as f32 / PX_PER_RAD,
+            aim.1 - dy as f32 / PX_PER_RAD,
+        );
+        applied = (dx as f32 / PX_PER_RAD, -(dy as f32) / PX_PER_RAD);
+        if tick_ms(tick) < 1500.0 {
+            continue;
+        }
+        worst = worst.max(err.0.hypot(err.1));
+        if (dx, dy) != (0, 0) {
+            emissions += 1;
+        }
+        let sign = dx.signum() as i32;
+        if sign != 0 {
+            if last_sign != 0 && sign != last_sign {
+                flips += 1;
+            }
+            last_sign = sign;
+        }
+    }
+    let seconds = (358.0 - 1500.0 / STEP_MS as f32) * DT;
+    assert!(
+        (emissions as f32 / seconds) < 10.0,
+        "{emissions} emissions in {seconds:.1} s, {flips} direction flips"
+    );
+    assert!(worst < 0.01, "error wandered to {worst:.4} rad");
 }
 
 #[test]

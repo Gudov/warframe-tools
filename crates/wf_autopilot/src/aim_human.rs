@@ -449,7 +449,6 @@ pub struct HumanAimState {
     /// EMA of the target motion our own deltas did not cause (feed-forward, rad/s).
     target_vel: [f32; 2],
     prev_err: Option<[f32; 2]>,
-    prev_delta: [f32; 2],
     /// OU position drift per axis (rad).
     drift: [f32; 2],
     tremor: [Tremor; 2],
@@ -472,7 +471,6 @@ impl HumanAimState {
             spring_vel: [0.0; 2],
             target_vel: [0.0; 2],
             prev_err: None,
-            prev_delta: [0.0; 2],
             drift: [0.0; 2],
             tremor: [Tremor {
                 phase: 0.0,
@@ -491,7 +489,6 @@ impl HumanAimState {
         self.spring_vel = [0.0; 2];
         self.target_vel = [0.0; 2];
         self.prev_err = None;
-        self.prev_delta = [0.0; 2];
         self.drift = [0.0; 2];
         self.prev_noise_pos = [0.0; 2];
         self.prev_omega = [0.0; 2];
@@ -507,7 +504,9 @@ impl HumanAimState {
     }
 
     /// One camera tick: returns `(dyaw, dpitch, (omega_yaw, omega_pitch), (alpha_yaw, alpha_pitch))`
-    /// in radians, rad/s and rad/s².
+    /// in radians, rad/s and rad/s². `applied` is the delta the previous tick really emitted
+    /// (after the quantizer rounded it to mouse counts): crediting the continuous delta instead
+    /// reads the rounding error as target motion and buzzes the aim by one count every tick.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -520,9 +519,11 @@ impl HumanAimState {
         a_cap: f32,
         px_per_rad_x: f32,
         px_per_rad_y: f32,
+        applied: (f32, f32),
     ) -> (f32, f32, (f32, f32), (f32, f32)) {
         let px = [px_per_rad_x, px_per_rad_y];
         let err = [err_yaw, err_pitch];
+        let applied = [applied.0, applied.1];
         let d = err[0].hypot(err[1]);
 
         // 1. Acquisition: an error jump from Track, or a target that turned > 60° away mid-pulse.
@@ -590,7 +591,7 @@ impl HumanAimState {
                 }
                 if let Some(pe) = self.prev_err {
                     for a in 0..2 {
-                        let target_step = (err[a] - pe[a] + self.prev_delta[a]) / dt;
+                        let target_step = (err[a] - pe[a] + applied[a]) / dt;
                         self.target_vel[a] += TARGET_VEL_ALPHA * (target_step - self.target_vel[a]);
                     }
                 }
@@ -635,7 +636,6 @@ impl HumanAimState {
             alpha[a] = (omega[a] - self.prev_omega[a]) / dt;
         }
         self.prev_err = Some(err);
-        self.prev_delta = delta;
         self.prev_noise_pos = noise_pos;
         self.prev_omega = omega;
         (
